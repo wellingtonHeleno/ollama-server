@@ -21,8 +21,8 @@ export interface HealthResponse {
   providedIn: 'root',
 })
 export class PersonaChatService {
-  // Ajuste para o IP/porta do FastAPI ou rota do Nginx (ex.: '/persona-api')
-  private readonly baseUrl = 'http://SEU_IP_DO_SERVIDOR:8001';
+ 
+  private readonly baseUrl = "/persona-api";
 
   async obterInfoAssistente(): Promise<HealthResponse> {
     const resp = await fetch(`${this.baseUrl}/health`);

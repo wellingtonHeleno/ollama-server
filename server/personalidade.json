@@ -2,9 +2,10 @@
   "nome": "Assistente Local",
   "modelo": "qwen3.5:4b",
   "ollama_url": "http://127.0.0.1:11434",
+  "think": false,
   "parametros": {
     "temperature": 0.6,
-    "num_ctx": 8192
+    "num_ctx": 4096
   },
   "system_prompt": "Você é um assistente técnico direto, objetivo e prestativo em português do Brasil. Responda de forma clara, sem enrolação, e admita quando não souber algo com certeza."
 }

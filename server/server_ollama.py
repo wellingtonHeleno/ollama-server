@@ -91,20 +91,25 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         mensagens_api.append({"role": item.role, "content": item.content})
     mensagens_api.append({"role": "user", "content": req.mensagem})
 
-    body: dict[str, Any] = {
+   body: dict[str, Any] = {
         "model": modelo,
         "messages": mensagens_api,
         "stream": False,
+        "think": cfg.get("think", False),
         "options": cfg.get("parametros", {}),
     }
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             resp = await client.post(f"{ollama_url}/api/chat", json=body)
             resp.raise_for_status()
             data = resp.json()
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Erro ao falar com o Ollama: {exc}") from exc
+        detalhe = repr(exc) or exc.__class__.__name__
+        raise HTTPException(
+            status_code=502,
+            detail=f"Erro ao falar com o Ollama ({ollama_url}): {detalhe}",
+        ) from exc
 
     conteudo = data.get("message", {}).get("content", "")
     return {

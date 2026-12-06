@@ -36,6 +36,7 @@ class ConfigUpdate(BaseModel):
     ollama_url: str | None = None
     system_prompt: str | None = None
     parametros: dict[str, Any] | None = None
+    think: bool | None = None
 
 
 app = FastAPI(title="Ollama Persona Server")
@@ -73,6 +74,8 @@ def atualizar_config(payload: ConfigUpdate) -> dict[str, Any]:
         cfg["system_prompt"] = payload.system_prompt
     if payload.parametros is not None:
         cfg["parametros"] = {**cfg.get("parametros", {}), **payload.parametros}
+    if payload.think is not None:
+        cfg["think"] = payload.think
 
     salvar_config(cfg)
     return cfg
@@ -91,7 +94,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
         mensagens_api.append({"role": item.role, "content": item.content})
     mensagens_api.append({"role": "user", "content": req.mensagem})
 
-   body: dict[str, Any] = {
+    body: dict[str, Any] = {
         "model": modelo,
         "messages": mensagens_api,
         "stream": False,

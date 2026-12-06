@@ -60,7 +60,7 @@ export class PersonaChatService {
     return resp.json();
   }
 
-  async enviarPerguntaStream(
+async enviarPerguntaStream(
     mensagem: string,
     historico: MensagemHistorico[],
     onEvento: (evento: StreamEvento) => void
@@ -87,23 +87,66 @@ export class PersonaChatService {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
 
+    const processarBuffer = (flushFinal = false) => {
+      let inicio = -1;
+      let profundidade = 0;
+      let emString = false;
+      let escape = false;
+      let ultimoFim = -1;
+
+      for (let i = 0; i < buffer.length; i++) {
+        const ch = buffer[i];
+
+        if (escape) {
+          escape = false;
+          continue;
+        }
+
+        if (ch === '\\' && emString) {
+          escape = true;
+          continue;
+        }
+
+        if (ch === '"') {
+          emString = !emString;
+          continue;
+        }
+
+        if (emString) continue;
+
+        if (ch === '{') {
+          if (profundidade === 0) inicio = i;
+          profundidade++;
+        } else if (ch === '}') {
+          if (profundidade > 0) {
+            profundidade--;
+            if (profundidade === 0 && inicio !== -1) {
+              const fatia = buffer.slice(inicio, i + 1);
+              onEvento(JSON.parse(fatia) as StreamEvento);
+              ultimoFim = i + 1;
+              inicio = -1;
+            }
+          }
+        }
+      }
+
+      if (ultimoFim !== -1) {
+        buffer = buffer.slice(ultimoFim).replace(/^\s+/, '');
+      } else if (flushFinal && buffer.trim()) {
+        onEvento(JSON.parse(buffer.trim()) as StreamEvento);
+        buffer = '';
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const linhas = buffer.split('\n');
-      buffer = linhas.pop() ?? '';
-
-      for (const linha of linhas) {
-        const limpa = linha.trim();
-        if (!limpa) continue;
-        onEvento(JSON.parse(limpa) as StreamEvento);
-      }
+      processarBuffer(false);
     }
 
-    if (buffer.trim()) {
-      onEvento(JSON.parse(buffer.trim()) as StreamEvento);
-    }
+    buffer += decoder.decode();
+    processarBuffer(true);
   }
 }

@@ -15,7 +15,7 @@ interface ItemChat {
 })
 export class App implements OnInit {
   nomeAssistente = signal('Assistente Local');
-  modeloAtivo = signal('qwen3');
+  modeloAtivo = signal('qwen3.5:4b');
   mensagens = signal<ItemChat[]>([]);
   enviando = signal(false);
   pergunta = '';
@@ -55,25 +55,52 @@ export class App implements OnInit {
 
     this.pergunta = '';
     this.enviando.set(true);
-    this.mensagens.update((lista) => [...lista, { role: 'user', content: texto }]);
+
+    this.mensagens.update((lista) => [
+      ...lista,
+      { role: 'user', content: texto },
+      { role: 'assistant', content: '' },
+    ]);
+
+    const idxAssistente = this.mensagens().length - 1;
 
     try {
-      const data = await this.chatService.enviarPergunta(texto, historicoAtual);
-      if (data.assistente) this.nomeAssistente.set(data.assistente);
-      if (data.modelo) this.modeloAtivo.set(data.modelo);
-
-      this.mensagens.update((lista) => [
-        ...lista,
-        { role: 'assistant', content: data.resposta },
-      ]);
+      await this.chatService.enviarPerguntaStream(texto, historicoAtual, (ev) => {
+        if (ev.type === 'meta') {
+          if (ev.assistente) this.nomeAssistente.set(ev.assistente);
+          if (ev.modelo) this.modeloAtivo.set(ev.modelo);
+        } else if (ev.type === 'token' && ev.content) {
+          this.mensagens.update((lista) =>
+            lista.map((item, i) =>
+              i === idxAssistente ? { ...item, content: item.content + ev.content } : item
+            )
+          );
+        } else if (ev.type === 'error') {
+          this.mensagens.update((lista) =>
+            lista.map((item, i) =>
+              i === idxAssistente
+                ? {
+                    ...item,
+                    content: item.content || `Erro: ${ev.detail ?? 'falha no stream'}`,
+                  }
+                : item
+            )
+          );
+        }
+      });
     } catch (err) {
-      this.mensagens.update((lista) => [
-        ...lista,
-        {
-          role: 'assistant',
-          content: `Erro ao consultar o servidor Python: ${(err as Error).message}`,
-        },
-      ]);
+      this.mensagens.update((lista) =>
+        lista.map((item, i) =>
+          i === idxAssistente
+            ? {
+                ...item,
+                content:
+                  item.content ||
+                  `Erro ao consultar o servidor Python: ${(err as Error).message}`,
+              }
+            : item
+        )
+      );
     } finally {
       this.enviando.set(false);
     }

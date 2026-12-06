@@ -6,6 +6,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from fastapi.responses import StreamingResponse
 
 CONFIG_PATH = Path(__file__).parent / "personalidade.json"
 
@@ -82,10 +83,11 @@ def atualizar_config(payload: ConfigUpdate) -> dict[str, Any]:
 
 
 @app.post("/chat")
-async def chat(req: ChatRequest) -> dict[str, Any]:
+async def chat(req: ChatRequest) -> StreamingResponse:
     cfg = carregar_config()
     ollama_url = cfg["ollama_url"].rstrip("/")
     modelo = cfg["modelo"]
+    nome_assistente = cfg.get("nome", "Assistente Local")
 
     mensagens_api: list[dict[str, str]] = [
         {"role": "system", "content": cfg["system_prompt"]}
@@ -97,26 +99,54 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": modelo,
         "messages": mensagens_api,
-        "stream": False,
+        "stream": True,
         "think": cfg.get("think", False),
         "options": cfg.get("parametros", {}),
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            resp = await client.post(f"{ollama_url}/api/chat", json=body)
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as exc:
-        detalhe = repr(exc) or exc.__class__.__name__
-        raise HTTPException(
-            status_code=502,
-            detail=f"Erro ao falar com o Ollama ({ollama_url}): {detalhe}",
-        ) from exc
+    async def gerar_stream():
+        meta = json.dumps(
+            {"type": "meta", "assistente": nome_assistente, "modelo": modelo},
+            ensure_ascii=False,
+        )
+        yield f"{meta}\n"
 
-    conteudo = data.get("message", {}).get("content", "")
-    return {
-        "assistente": cfg.get("nome"),
-        "modelo": modelo,
-        "resposta": conteudo,
-    }
+        try:
+            async with httpx.AsyncClient(timeout=300.0) as client:
+                async with client.stream("POST", f"{ollama_url}/api/chat", json=body) as resp:
+                    resp.raise_for_status()
+                    async for linha in resp.aiter_lines():
+                        if not linha.strip():
+                            continue
+                        chunk = json.loads(linha)
+                        conteudo = chunk.get("message", {}).get("content", "")
+                        if conteudo:
+                            evento = json.dumps(
+                                {"type": "token", "content": conteudo},
+                                ensure_ascii=False,
+                            )
+                            yield f"{evento}\n"
+                        if chunk.get("done"):
+                            break
+        except httpx.HTTPError as exc:
+            detalhe = repr(exc) or exc.__class__.__name__
+            erro = json.dumps(
+                {
+                    "type": "error",
+                    "detail": f"Erro ao falar com o Ollama ({ollama_url}): {detalhe}",
+                },
+                ensure_ascii=False,
+            )
+            yield f"{erro}\n"
+            return
+
+        yield f'{json.dumps({"type": "done"})}\n'
+
+    return StreamingResponse(
+        gerar_stream(),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
